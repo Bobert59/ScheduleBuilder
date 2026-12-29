@@ -7,8 +7,8 @@
   "prorate_after_unavailable_days": 3,
   "default_rules": {
     "max_consecutive_days": 3,
-    "rolling_window_days": 5,
-    "max_shifts_in_rolling_window": 3,
+    "rolling_window_days": 7,
+    "max_shifts_in_rolling_window": 4,
     "max_overnights": 6,
     "max_weekend_shifts": 4,
     "forbid_86_after_88": true,

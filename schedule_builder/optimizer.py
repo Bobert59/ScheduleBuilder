@@ -162,8 +162,12 @@ class ScheduleOptimizer:
     def _apply_doctor_rules(self) -> None:
         defaults = self.config.default_rules
         for k, doctor in enumerate(self.doctors):
-            if doctor.mode == DoctorMode.FIXED:
-                continue
+            fixed = doctor.mode == DoctorMode.FIXED
+            rules = doctor.rules
+            if fixed:
+                rules = tuple(rule for rule in rules if rule.type in {"long_weekend", "min_total_shifts"})
+                if not rules:
+                    continue
             context = RuleContext(
                 model=self.model,
                 dates=self.dates,
@@ -172,8 +176,9 @@ class ScheduleOptimizer:
                 assignments={(d, s): self.x[k, d, s] for d in range(len(self.dates)) for s in range(len(SHIFT_NAMES))},
                 work={d: self.work[k, d] for d in range(len(self.dates))},
                 protected_days=self.protected[k],
+                history=self.history,
             )
-            if doctor.use_default_rest_rules:
+            if not fixed and doctor.use_default_rest_rules:
                 apply_rule(
                     context,
                     RuleSpec("max_consecutive_days", {"value": defaults.max_consecutive_days}),
@@ -189,7 +194,7 @@ class ScheduleOptimizer:
                     ),
                 )
                 apply_rule(context, RuleSpec("max_overnights", {"value": defaults.max_overnights}))
-            for rule in doctor.rules:
+            for rule in rules:
                 apply_rule(context, rule)
 
     def _apply_transition_rules(self) -> None:

@@ -90,6 +90,27 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.default_rules.max_weekend_shifts, 4)
         self.assertEqual(config.doctors[0].max_weekend_shifts, 2)
 
+    def test_schedule_count_rules_require_nonnegative_integers(self) -> None:
+        rule = {"type": "", "value": 0}
+        raw = {
+            "schedule": {"start": "2026-10-01", "end": "2026-10-18"},
+            "doctors": [{"name": "Dr. Example", "rules": [rule]}],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            for rule_type in ("long_weekend", "min_total_shifts"):
+                rule["type"] = rule_type
+                with self.subTest(rule_type=rule_type):
+                    rule["value"] = 2
+                    path.write_text(json.dumps(raw), encoding="utf-8")
+                    self.assertEqual(load_config(path).doctors[0].rules[0].values["value"], 2)
+                for count in (-1, 1.5):
+                    with self.subTest(rule_type=rule_type, count=count):
+                        rule["value"] = count
+                        path.write_text(json.dumps(raw), encoding="utf-8")
+                        with self.assertRaisesRegex(ConfigurationError, "for Dr. Example"):
+                            load_config(path)
+
 
 if __name__ == "__main__":
     unittest.main()

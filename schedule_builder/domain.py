@@ -48,8 +48,8 @@ class DoctorConfig:
 @dataclass(frozen=True)
 class DefaultRules:
     max_consecutive_days: int = 3
-    rolling_window_days: int = 5
-    max_shifts_in_rolling_window: int = 3
+    rolling_window_days: int = 7
+    max_shifts_in_rolling_window: int = 4
     max_overnights: int = 6
     max_weekend_shifts: int = 4
     forbid_86_after_88: bool = True

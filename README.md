@@ -149,12 +149,16 @@ Rules are added to a doctor's `rules` list. Supported categories are:
 | `forbidden_shifts` | `shifts` | Never assign selected shift types. |
 | `allowed_shifts` | `shifts` | Assign only selected shift types. |
 | `forbidden_shift_weekdays` | `shifts`, `weekdays` | Forbid selected shifts on selected weekdays. |
+| `min_total_shifts` | `value` | Require at least this many shifts in the new schedule, including prescribed or fixed shifts. |
 | `max_total_shifts` | `value` | Cap automatically generated shifts. |
 | `max_overnights` | `value` | Cap the total automatically generated O/N shifts in the new schedule. |
 | `max_overnight_block_length` | `value` | Limit O/N blocks to 1, 2, or 3 nights, including across the history boundary. |
 | `max_weekend_days` | `value` | Cap automatically generated weekend days. |
 | `max_consecutive_days` | `value` | Add a doctor-specific consecutive-day limit. |
 | `rolling_limit` | `window_days`, `max_shifts` | Cap shifts in every rolling window. |
+| `long_weekend` | `value` | Reserve this many Friday–Monday blocks per schedule, with no Thursday O/N before each block. |
+
+In the Doctors tab, choose **Long weekend mode** when adding a rule, then enter the number of long weekends to reserve. Each block must fit entirely within the new schedule. Vacation days can count toward the four days off. The preceding Thursday can be worked on a day shift, and an O/N already worked in the imported history rules out that block. Locked assignments stay in place.
 
 A doctor working only Thursday and Friday is represented as:
 
@@ -188,7 +192,7 @@ The model uses three phases:
 
 The 12-hour shifts prefer two-day blocks. O/N grouping is handled first and remains strict: singleton nights are heavily discouraged and three-night blocks receive a small final tie-break penalty. For 8-8 shifts, `quality_weights.shift_88_singleton` (default `250`) discourages isolated shifts and `quality_weights.shift_88_triple` (default `25`) lightly discourages three-day blocks. These are preferences rather than hard limits, and they include an 8-8 block that begins in the imported history. The grouping preference does not apply to 8-6 or 2-12 shifts.
 
-Work-streak and rolling-window limits include the end of the imported history period. An O/N shift is also forbidden on the day immediately before an explicit vacation or unavailable date because that shift continues into the following morning.
+The default rolling limit is four shifts in any seven consecutive days. Work-streak and rolling-window limits include the end of the imported history period. An O/N shift is also forbidden on the day immediately before an explicit vacation or unavailable date because that shift continues into the following morning.
 
 Because earlier decisions are frozen, hour balancing cannot undo a better overnight plan or move an OPEN shift into a less desirable category.
 

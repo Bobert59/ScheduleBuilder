@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from tkinter import messagebox, ttk
 from typing import Any
 
-from .domain import SHIFT_NAMES
+from .domain import SHIFT_NAMES, DefaultRules
 from .gui_state import RULE_LABELS, WEEKDAY_LABELS, time_off_label
 
 
@@ -284,8 +284,26 @@ class RuleDialog(tk.Toplevel):
             DateField(self.editor, variable).pack(fill="x", pady=(4, 0))
             self.controls["date"] = variable
         elif rule_type == "rolling_limit":
-            self._number_control("window_days", "Window length (days)", existing.get("window_days", 5))
-            self._number_control("max_shifts", "Maximum shifts in window", existing.get("max_shifts", 3))
+            defaults = DefaultRules()
+            self._number_control(
+                "window_days",
+                "Window length (days)",
+                existing.get("window_days", defaults.rolling_window_days),
+            )
+            self._number_control(
+                "max_shifts",
+                "Maximum shifts in window",
+                existing.get("max_shifts", defaults.max_shifts_in_rolling_window),
+            )
+        elif rule_type == "long_weekend":
+            self._number_control("value", "Long weekends per schedule", existing.get("value", 1))
+            ttk.Label(
+                self.editor,
+                text="Friday through Monday off, with no Thursday overnight. Vacation days count.",
+                wraplength=440,
+            ).pack(anchor="w", pady=(6, 0))
+        elif rule_type == "min_total_shifts":
+            self._number_control("value", "Minimum shifts per schedule", existing.get("value", 1))
         elif rule_type in {
             "max_total_shifts",
             "max_overnights",
@@ -381,6 +399,8 @@ class RuleDialog(tk.Toplevel):
                     result[key] = parse_date(control.get()).isoformat()
                 else:
                     result[key] = int(control.get())
+            if result["type"] in {"long_weekend", "min_total_shifts"} and result["value"] < 0:
+                raise ValueError("Enter a nonnegative whole number.")
         except ValueError as exc:
             messagebox.showwarning("Incomplete rule", str(exc), parent=self)
             return

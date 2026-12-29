@@ -43,12 +43,14 @@ SUPPORTED_RULES = {
     "forbidden_shifts",
     "forbidden_shift_weekdays",
     "allowed_shifts",
+    "min_total_shifts",
     "max_total_shifts",
     "max_overnights",
     "max_overnight_block_length",
     "max_weekend_days",
     "max_consecutive_days",
     "rolling_limit",
+    "long_weekend",
 }
 
 
@@ -190,6 +192,13 @@ def _normalize_rule(raw: Any, doctor_name: str, index: int) -> RuleSpec:
         )
         if values["max_shifts"] > values["window_days"]:
             raise ConfigurationError(f"rolling_limit max_shifts cannot exceed window_days for {doctor_name}.")
+    elif rule_type in {"long_weekend", "min_total_shifts"}:
+        count = values.get("value")
+        count_name = "Long weekend count" if rule_type == "long_weekend" else "Minimum total shifts"
+        label = f"{count_name} for {doctor_name}"
+        if isinstance(count, float) and not count.is_integer():
+            raise ConfigurationError(f"{label} must be an integer.")
+        values["value"] = _positive_int(count, label, allow_zero=True)
 
     return RuleSpec(type=rule_type, values=values)
 

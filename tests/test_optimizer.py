@@ -15,7 +15,7 @@ from schedule_builder.domain import (
     ScheduleConfig,
     SolverSettings,
 )
-from schedule_builder.errors import ScheduleCancelledError
+from schedule_builder.errors import ScheduleCancelledError, ScheduleInfeasibleError
 from schedule_builder.optimizer import ScheduleOptimizer
 
 
@@ -81,6 +81,48 @@ class OptimizerTests(unittest.TestCase):
         result = ScheduleOptimizer(fast_config(start, start, (doctor,)), empty_history(start - timedelta(days=1))).solve()
         self.assertEqual(result.assignments["Only Doctor"][start], "2-12")
         self.assertEqual(result.open_shifts[start], ("8-6", "8-8", "O/N"))
+
+    def test_minimum_total_shifts_includes_prescribed_shifts(self) -> None:
+        monday = date(2026, 10, 5)
+        tuesday = monday + timedelta(days=1)
+        day_shift_only = RuleSpec("allowed_shifts", {"shifts": ["8-6"]})
+        doctor = DoctorConfig(
+            name="Minimum Shift Doctor",
+            mode=DoctorMode.PRESCRIBED,
+            assignments={monday: "8-6"},
+            target_hours=0,
+            rules=(
+                day_shift_only,
+                RuleSpec("min_total_shifts", {"value": 2}),
+                RuleSpec("max_total_shifts", {"value": 1}),
+            ),
+        )
+        other = DoctorConfig(name="Other Doctor", target_hours=20, rules=(day_shift_only,))
+        config = fast_config(monday, tuesday, (doctor, other))
+        result = ScheduleOptimizer(config, empty_history(monday - timedelta(days=1))).solve()
+
+        self.assertEqual(result.assignments[doctor.name], {monday: "8-6", tuesday: "8-6"})
+
+    def test_minimum_total_shifts_respects_vacation_and_fixed_assignments(self) -> None:
+        monday = date(2026, 10, 5)
+        tuesday = monday + timedelta(days=1)
+        minimum = RuleSpec("min_total_shifts", {"value": 2})
+        vacation = DoctorConfig(
+            name="Vacation Doctor",
+            rules=(minimum, RuleSpec("unavailable_dates", {"dates": [tuesday]})),
+        )
+        fixed = DoctorConfig(
+            name="Fixed Doctor",
+            mode=DoctorMode.FIXED,
+            assignments={monday: "8-6"},
+            rules=(minimum,),
+        )
+        history = empty_history(monday - timedelta(days=1))
+        for doctor in (vacation, fixed):
+            with self.subTest(doctor=doctor.name):
+                config = fast_config(monday, tuesday, (doctor,))
+                with self.assertRaisesRegex(ScheduleInfeasibleError, f"{doctor.name} requires at least 2 shifts"):
+                    ScheduleOptimizer(config, history).solve()
 
     def test_weekend_pairing_is_soft_not_hard(self) -> None:
         saturday = date(2026, 10, 3)
@@ -286,6 +328,64 @@ class OptimizerTests(unittest.TestCase):
         )
         result = ScheduleOptimizer(config, history).solve()
         self.assertLessEqual(len(result.assignments[doctor.name]), 1)
+
+    def test_long_weekends_count_vacation_and_allow_thursday_day_shifts(self) -> None:
+        thursday = date(2026, 10, 1)
+        second_thursday = thursday + timedelta(days=7)
+        doctor = DoctorConfig(
+            name="Long Weekend Doctor",
+            mode=DoctorMode.PRESCRIBED,
+            overnight_capable=True,
+            assignments={thursday: "8-6"},
+            rules=(
+                RuleSpec("long_weekend", {"value": 2}),
+                RuleSpec("unavailable_dates", {"dates": [thursday + timedelta(days=2)]}),
+            ),
+        )
+        config = fast_config(thursday, second_thursday + timedelta(days=4), (doctor,))
+        result = ScheduleOptimizer(config, empty_history(thursday - timedelta(days=1))).solve()
+        assignments = result.assignments[doctor.name]
+
+        self.assertEqual(assignments[thursday], "8-6")
+        self.assertNotEqual(assignments.get(second_thursday), "O/N")
+        for preceding_thursday in (thursday, second_thursday):
+            for offset in range(1, 5):
+                self.assertNotIn(preceding_thursday + timedelta(days=offset), assignments)
+
+    def test_long_weekend_skips_a_thursday_overnight_in_history(self) -> None:
+        friday = date(2026, 10, 2)
+        thursday = friday - timedelta(days=1)
+        doctor = DoctorConfig(name="Overnight Doctor", overnight_capable=True, rules=(
+            RuleSpec("long_weekend", {"value": 1}),
+        ))
+        history = replace(empty_history(thursday), assignments={doctor.name: {thursday: "O/N"}})
+        config = fast_config(friday, friday + timedelta(days=10), (doctor,))
+
+        result = ScheduleOptimizer(config, history).solve()
+        assignments = result.assignments[doctor.name]
+        self.assertNotEqual(assignments.get(friday + timedelta(days=6)), "O/N")
+        for offset in range(7, 11):
+            self.assertNotIn(friday + timedelta(days=offset), assignments)
+
+        with self.assertRaisesRegex(ScheduleInfeasibleError, "Overnight Doctor requests 1"):
+            ScheduleOptimizer(replace(config, end=friday + timedelta(days=3)), history).solve()
+
+    def test_long_weekend_never_overrides_prescribed_work(self) -> None:
+        thursday = date(2026, 10, 1)
+        monday = thursday + timedelta(days=4)
+        for shift_day, shift in ((thursday, "O/N"), (monday, "8-6")):
+            with self.subTest(shift_day=shift_day, shift=shift):
+                doctor = DoctorConfig(
+                    name="Prescribed Doctor",
+                    mode=DoctorMode.PRESCRIBED,
+                    overnight_capable=True,
+                    assignments={shift_day: shift},
+                    rules=(RuleSpec("long_weekend", {"value": 1}),),
+                )
+                config = fast_config(thursday, monday, (doctor,))
+                history = empty_history(thursday - timedelta(days=1))
+                with self.assertRaisesRegex(ScheduleInfeasibleError, "Prescribed Doctor requests 1"):
+                    ScheduleOptimizer(config, history).solve()
 
 
 if __name__ == "__main__":

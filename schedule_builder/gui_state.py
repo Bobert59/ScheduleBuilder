@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import asdict
 from datetime import date, timedelta
 from typing import Any
 
+from .domain import DefaultRules
 
 RULE_LABELS = {
     "allowed_weekdays": "Allowed weekdays",
@@ -13,12 +15,14 @@ RULE_LABELS = {
     "forbidden_shifts": "Forbidden shifts",
     "allowed_shifts": "Allowed shifts",
     "forbidden_shift_weekdays": "Forbid shifts on weekdays",
+    "min_total_shifts": "Minimum total shifts",
     "max_total_shifts": "Maximum total shifts",
     "max_overnights": "Maximum total overnights",
     "max_overnight_block_length": "Maximum overnight block",
     "max_weekend_days": "Maximum weekend days",
     "max_consecutive_days": "Maximum consecutive days",
     "rolling_limit": "Rolling shift limit",
+    "long_weekend": "Long weekend mode",
 }
 
 WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
@@ -31,15 +35,7 @@ def new_config() -> dict[str, Any]:
         "schedule": {"start": start.isoformat(), "end": end.isoformat()},
         "base_target_hours": 120,
         "prorate_after_unavailable_days": 3,
-        "default_rules": {
-            "max_consecutive_days": 3,
-            "rolling_window_days": 5,
-            "max_shifts_in_rolling_window": 3,
-            "max_overnights": 6,
-            "max_weekend_shifts": 4,
-            "forbid_86_after_88": True,
-            "recovery_after_212_days": 2,
-        },
+        "default_rules": asdict(DefaultRules()),
         "quality_weights": {
             "hour_balance": 1,
             "weekend_single": 10_000,
@@ -114,6 +110,8 @@ def rule_label(rule: dict[str, Any]) -> str:
         detail = f"{', '.join(rule.get('shifts', []))} on {', '.join(rule.get('weekdays', []))}"
     elif rule_type == "rolling_limit":
         detail = f"max {rule.get('max_shifts', '?')} in {rule.get('window_days', '?')} days"
+    elif rule_type == "long_weekend":
+        detail = f"{rule.get('value', '?')} per schedule"
     else:
         detail = str(rule.get("value", ""))
     return f"{title}: {detail}" if detail else title

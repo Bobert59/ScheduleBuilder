@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Callable
 
 from ortools.sat.python import cp_model
 
-from .domain import DoctorConfig, RuleSpec, SHIFT_NAMES
+from .domain import OVERNIGHT, SHIFT_NAMES, DoctorConfig, DoctorMode, HistorySchedule, RuleSpec
+from .errors import ScheduleInfeasibleError
 
 
 @dataclass
@@ -18,6 +19,7 @@ class RuleContext:
     assignments: dict[tuple[int, int], cp_model.IntVar]
     work: dict[int, cp_model.IntVar]
     protected_days: set[int]
+    history: HistorySchedule
 
     def auto_days(self) -> list[int]:
         return [d for d in range(len(self.dates)) if d not in self.protected_days]
@@ -100,6 +102,26 @@ def _max_total_shifts(context: RuleContext, rule: RuleSpec) -> None:
     context.model.add(sum(context.work[d] for d in context.auto_days()) <= rule.values["value"])
 
 
+@register("min_total_shifts")
+def _min_total_shifts(context: RuleContext, rule: RuleSpec) -> None:
+    minimum = rule.values["value"]
+    if minimum == 0:
+        return
+
+    doctor = context.doctor
+    if doctor.mode == DoctorMode.FIXED:
+        possible_shifts = len(context.protected_days)
+    else:
+        unavailable = unavailable_dates_for(doctor, context.dates)
+        possible_shifts = sum(day not in unavailable for day in context.dates)
+    if minimum > possible_shifts:
+        raise ScheduleInfeasibleError(
+            f"{doctor.name} requires at least {minimum} shifts, but can work at most "
+            f"{possible_shifts} given their availability and assignments."
+        )
+    context.model.add(sum(context.work.values()) >= minimum)
+
+
 @register("max_overnights")
 def _max_overnights(context: RuleContext, rule: RuleSpec) -> None:
     overnight = context.shift_index["O/N"]
@@ -144,6 +166,46 @@ def _rolling_limit(context: RuleContext, rule: RuleSpec) -> None:
         indices = range(start, start + width)
         protected = sum(d in context.protected_days for d in indices)
         context.model.add(sum(context.work[d] for d in indices) <= maximum + protected)
+
+
+@register("long_weekend")
+def _long_weekend(context: RuleContext, rule: RuleSpec) -> None:
+    count = rule.values["value"]
+    if count == 0:
+        return
+
+    overnight = context.shift_index[OVERNIGHT]
+    doctor = context.doctor
+    weekends = []
+    for friday, day in enumerate(context.dates[:-3]):
+        if day.weekday() != 4:
+            continue
+        days_off = range(friday, friday + 4)
+        if not context.protected_days.isdisjoint(days_off):
+            continue
+
+        thursday = day - timedelta(days=1)
+        previous_shift = (
+            doctor.assignments.get(thursday)
+            if friday > 0
+            else context.history.shift_for(doctor.name, thursday)
+        )
+        if previous_shift == OVERNIGHT:
+            continue
+
+        thursday_overnight = context.assignments[friday - 1, overnight] if friday > 0 else 0
+        reserved = context.model.new_bool_var(f"long_weekend_{doctor.name}_{day}")
+        context.model.add(
+            thursday_overnight + sum(context.work[d] for d in days_off) == 0
+        ).only_enforce_if(reserved)
+        weekends.append(reserved)
+
+    if len(weekends) < count:
+        raise ScheduleInfeasibleError(
+            f"{doctor.name} requests {count} long weekend(s), but only {len(weekends)} "
+            "Friday–Monday blocks fit the schedule dates and locked shifts."
+        )
+    context.model.add(sum(weekends) == count)
 
 
 def apply_rule(context: RuleContext, rule: RuleSpec) -> None:
