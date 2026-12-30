@@ -37,7 +37,7 @@ git clone --branch master https://github.com/Bobert59/ScheduleBuilder.git Schedu
 git -C ScheduleBuilder-GitHub config --local schedulebuilder.autoupdate true
 ```
 
-Copy the old installation's `Schedules` folder into `ScheduleBuilder-GitHub`, then launch from `Launch Schedule Builder.vbs` in that new folder. The launcher checks GitHub for updates before starting. It applies fast-forward updates on `master` for a clean checkout and opens the installed version if GitHub is unreachable. Use `Launch Schedule Builder.bat` to see update messages.
+Copy the old installation's `Schedules` folder into `ScheduleBuilder-GitHub`, then launch from `Launch Schedule Builder.vbs` in that new folder. The launcher checks GitHub for updates before starting. It applies fast-forward updates on `master` for a clean checkout and opens the installed version if GitHub is unreachable. Use `Schedule Builder Diagnostics.bat` to see update messages.
 
 When you push changes to `master` from your main computer, the other computer gets them the next time you launch the app. If a release changes Python dependencies, rerun the installation command above from the new folder.
 
@@ -45,7 +45,7 @@ When you push changes to `master` from your main computer, the other computer ge
 
 ### Windows desktop app
 
-Double-click `Launch Schedule Builder.vbs` for a normal window without a console. The `.bat` launcher is also available for troubleshooting, or run:
+Double-click `Launch Schedule Builder.vbs` for a normal window without a console. For troubleshooting, use `Schedule Builder Diagnostics.bat` or run:
 
 ```powershell
 py -3.12 -m schedule_builder.gui

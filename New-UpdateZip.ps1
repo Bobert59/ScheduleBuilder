@@ -10,9 +10,9 @@ $zipPath = Join-Path $releasePath "ScheduleBuilder-update-$timestamp.zip"
 $temporaryZipPath = "$zipPath.tmp"
 
 $files = @(
-    'Launch Schedule Builder.bat'
     'Launch Schedule Builder.vbs'
-    'launch_schedule_builder.py'
+    'Schedule Builder Diagnostics.bat'
+    'schedule_builder_startup.py'
     'README.md'
     'pyproject.toml'
     'requirements.txt'

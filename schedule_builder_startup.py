@@ -1,4 +1,4 @@
-"""Start the Windows app, optionally fast-forwarding a dedicated Git checkout."""
+"""Apply opt-in Git updates before starting the Windows app."""
 
 import os
 from pathlib import Path
