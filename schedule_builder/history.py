@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -14,6 +15,16 @@ _HEADER_RE = re.compile(
     r"^(?:(?P<weekday>[A-Za-z]{3,9})\s+)?(?P<month>[A-Za-z]{3,9})\s+(?P<day>\d{1,2})$"
 )
 _WEEKDAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+_YEAR_RE = re.compile(r"\b(20\d{2})\b")
+_IGNORED_ROW_NAMES = {"on call"}
+
+
+@dataclass(frozen=True)
+class _SheetCandidate:
+    sheet: object
+    header_row: int
+    date_columns: tuple[int, ...]
+    dates: tuple[date, ...]
 
 
 def _header_parts(value: object) -> tuple[int, int, int | None]:
@@ -21,7 +32,9 @@ def _header_parts(value: object) -> tuple[int, int, int | None]:
         return value.month, value.day, value.weekday()
     if isinstance(value, date):
         return value.month, value.day, value.weekday()
-    text = " ".join(str(value).replace("\n", " ").split())
+    text = " ".join(
+        str(value).replace("_x000D_", " ").replace("\r", " ").replace("\n", " ").split()
+    )
     match = _HEADER_RE.match(text)
     if not match:
         raise HistoryFormatError(f"Unrecognized schedule date header: {value!r}.")
@@ -81,6 +94,80 @@ def _weekday_above(sheet, header_row: int, column: int) -> int | None:
     return _WEEKDAYS.get(text)
 
 
+def _dates_from_headers(
+    sheet,
+    header_row: int,
+    date_columns: list[int],
+    expected_end: date,
+) -> tuple[date, ...]:
+    parts = []
+    for column in date_columns:
+        month, day, weekday = _header_parts(sheet.cell(row=header_row, column=column).value)
+        if weekday is None:
+            weekday = _weekday_above(sheet, header_row, column)
+        parts.append((month, day, weekday))
+
+    title_years = {int(value) for value in _YEAR_RE.findall(sheet.title)}
+    possible_years = {
+        expected_end.year + offset for offset in range(-2, 3)
+    } | {
+        year + offset for year in title_years for offset in (-1, 0, 1)
+    }
+    candidates: list[tuple[date, ...]] = []
+    first_month, first_day, _ = parts[0]
+    for year in sorted(possible_years):
+        try:
+            first = date(year, first_month, first_day)
+        except ValueError:
+            continue
+        dates = tuple(first + timedelta(days=offset) for offset in range(len(parts)))
+        if all(
+            (actual.month, actual.day) == (month, day)
+            and (weekday is None or actual.weekday() == weekday)
+            for actual, (month, day, weekday) in zip(dates, parts, strict=True)
+        ):
+            candidates.append(dates)
+    if not candidates:
+        raise HistoryFormatError(
+            f"Worksheet {sheet.title!r} has date headers that do not form a continuous calendar."
+        )
+    return min(candidates, key=lambda dates: abs((dates[-1] - expected_end).days))
+
+
+def _select_schedule_sheet(workbook, expected_end: date) -> tuple[_SheetCandidate, tuple[str, ...]]:
+    candidates: list[_SheetCandidate] = []
+    for sheet in workbook.worksheets:
+        try:
+            header_row, date_columns = _find_date_header(sheet)
+            dates = _dates_from_headers(sheet, header_row, date_columns, expected_end)
+        except HistoryFormatError:
+            continue
+        candidates.append(
+            _SheetCandidate(sheet, header_row, tuple(date_columns), dates)
+        )
+    if not candidates:
+        raise HistoryFormatError(
+            "The history workbook has no worksheet with a recognizable schedule date row."
+        )
+
+    exact = [candidate for candidate in candidates if candidate.dates[-1] == expected_end]
+    if exact:
+        # Prefer the traditional name if a workbook happens to contain duplicate periods.
+        selected = max(
+            exact,
+            key=lambda candidate: (candidate.sheet.title == "Schedule", workbook.index(candidate.sheet)),
+        )
+        return selected, ()
+
+    selected = max(candidates, key=lambda candidate: candidate.dates[-1])
+    warning = (
+        f"No worksheet ends on the required history date {expected_end:%Y-%m-%d}. "
+        f"Using the latest dated worksheet {selected.sheet.title!r} "
+        f"({selected.dates[0]:%Y-%m-%d} to {selected.dates[-1]:%Y-%m-%d}) instead.",
+    )
+    return selected, warning
+
+
 def read_history_workbook(path: str | Path, expected_end: date) -> HistorySchedule:
     source = Path(path)
     try:
@@ -88,26 +175,11 @@ def read_history_workbook(path: str | Path, expected_end: date) -> HistorySchedu
     except (OSError, ValueError) as exc:
         raise HistoryFormatError(f"Could not open history workbook {source}: {exc}") from exc
     try:
-        if "Schedule" not in workbook.sheetnames:
-            raise HistoryFormatError("The history workbook must contain a sheet named 'Schedule'.")
-        sheet = workbook["Schedule"]
-        date_header_row, date_columns = _find_date_header(sheet)
-
-        first_day = expected_end - timedelta(days=len(date_columns) - 1)
-        dates = tuple(first_day + timedelta(days=i) for i in range(len(date_columns)))
-        for column, expected in zip(date_columns, dates, strict=True):
-            raw_header = sheet.cell(row=date_header_row, column=column).value
-            month, day, weekday = _header_parts(raw_header)
-            if weekday is None:
-                weekday = _weekday_above(sheet, date_header_row, column)
-            if (month, day) != (expected.month, expected.day) or (
-                weekday is not None and weekday != expected.weekday()
-            ):
-                raise HistoryFormatError(
-                    f"History date mismatch in column {column}: expected {expected:%a %b %d}, "
-                    f"found {raw_header!r}. The workbook must end on "
-                    f"{expected_end:%Y-%m-%d}."
-                )
+        selected, warnings = _select_schedule_sheet(workbook, expected_end)
+        sheet = selected.sheet
+        date_header_row = selected.header_row
+        date_columns = selected.date_columns
+        dates = selected.dates
 
         assignments: dict[str, dict[date, str]] = {}
         open_lists: dict[date, list[str]] = {day: [] for day in dates}
@@ -115,9 +187,11 @@ def read_history_workbook(path: str | Path, expected_end: date) -> HistorySchedu
         for row in range(date_header_row + 1, sheet.max_row + 1):
             raw_name = sheet.cell(row=row, column=1).value
             if raw_name in (None, ""):
-                continue
+                break
             name = str(raw_name).strip()
             is_open = name.upper().startswith("OPEN")
+            if name.casefold() in _IGNORED_ROW_NAMES:
+                continue
             key = name.casefold()
             if key in seen and not is_open:
                 raise HistoryFormatError(f"Doctor {name!r} appears more than once in the Schedule sheet.")
@@ -129,21 +203,25 @@ def read_history_workbook(path: str | Path, expected_end: date) -> HistorySchedu
                     continue
                 shift = _shift_name(raw_shift)
                 if shift is None:
-                    raise HistoryFormatError(
-                        f"Unknown shift {raw_shift!r} for {name} on {day:%Y-%m-%d}."
-                    )
+                    # Notes and unrelated assignments (ICU, cardio, 4pm-2am, etc.)
+                    # are outside the optimizer's four supported ER shift types.
+                    continue
                 if is_open:
                     open_lists[day].append(shift)
                 else:
                     doctor_assignments[day] = shift
             if not is_open:
                 assignments[name] = doctor_assignments
+            else:
+                # The workbook's later coverage sections are not part of the ER DVM roster.
+                break
 
         return HistorySchedule(
             source=source,
             dates=dates,
             assignments=assignments,
             open_shifts={day: tuple(shifts) for day, shifts in open_lists.items() if shifts},
+            warnings=warnings,
         )
     finally:
         workbook.close()

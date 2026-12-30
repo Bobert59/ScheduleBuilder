@@ -201,6 +201,7 @@ class ScheduleOptimizer:
         idx_86 = self.shift_index["8-6"]
         idx_88 = self.shift_index["8-8"]
         idx_212 = self.shift_index["2-12"]
+        idx_overnight = self.shift_index[OVERNIGHT]
         defaults = self.config.default_rules
         for k, doctor in enumerate(self.doctors):
             if doctor.mode == DoctorMode.FIXED:
@@ -211,23 +212,44 @@ class ScheduleOptimizer:
                         continue
                     self.model.add(self.x[k, d, idx_88] + self.x[k, d + 1, idx_86] <= 1)
 
-            for d in range(len(self.dates)):
-                end_212 = self.model.new_bool_var(f"end212_{k}_{d}")
-                current = self.x[k, d, idx_212]
-                if d == len(self.dates) - 1:
-                    self.model.add(end_212 == current)
-                else:
-                    following = self.x[k, d + 1, idx_212]
-                    self.model.add(end_212 <= current)
-                    self.model.add(end_212 + following <= 1)
-                    self.model.add(end_212 >= current - following)
-                for gap in range(1, defaults.recovery_after_212_days + 1):
-                    future = d + gap
-                    if future >= len(self.dates) or future in self.protected[k]:
+            recovery_days = defaults.recovery_after_212_days
+            if recovery_days <= 0:
+                continue
+            history_length = len(self.history.dates)
+            shift_212_sequence = [
+                self.model.new_constant(
+                    int(self.history.shift_for(doctor.name, day) == "2-12")
+                )
+                for day in self.history.dates
+            ] + [self.x[k, d, idx_212] for d in range(len(self.dates))]
+            overnight_sequence = [
+                self.model.new_constant(
+                    int(self.history.shift_for(doctor.name, day) == OVERNIGHT)
+                )
+                for day in self.history.dates
+            ] + [self.x[k, d, idx_overnight] for d in range(len(self.dates))]
+
+            # Include recent history so recovery also crosses into the new schedule.
+            first_possible_end = max(0, history_length - recovery_days)
+            for i in range(first_possible_end, len(shift_212_sequence) - 1):
+                current = shift_212_sequence[i]
+                following_212 = shift_212_sequence[i + 1]
+                end_212 = self.model.new_bool_var(f"end212_{k}_{i}")
+                self.model.add(end_212 <= current)
+                self.model.add(end_212 + following_212 <= 1)
+                self.model.add(end_212 >= current - following_212)
+
+                # An O/N on the very next day is the one permitted exception.
+                immediate_overnight = overnight_sequence[i + 1]
+                for gap in range(1, recovery_days + 1):
+                    schedule_future = i + gap - history_length
+                    if not 0 <= schedule_future < len(self.dates):
                         continue
-                    self.model.add(
-                        sum(self.x[k, future, self.shift_index[shift]] for shift in DAY_SHIFTS) == 0
-                    ).only_enforce_if(end_212)
+                    if schedule_future in self.protected[k]:
+                        continue
+                    self.model.add(self.work[k, schedule_future] == 0).only_enforce_if(
+                        [end_212, immediate_overnight.Not()]
+                    )
 
     def _apply_vacation_overnight_rules(self) -> None:
         """An O/N shift cannot run into the first day of explicit time off."""

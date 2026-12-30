@@ -28,6 +28,19 @@ py -3.12 -m pip install -e .
 
 The required libraries are OR-Tools and openpyxl.
 
+### Automatic updates on another Windows computer
+
+Once the updater is on GitHub, install Git for Windows and run these commands from the parent folder where you want the new copy. Use a new folder name so Windows keeps your existing installation available.
+
+```powershell
+git clone --branch master https://github.com/Bobert59/ScheduleBuilder.git ScheduleBuilder-GitHub
+git -C ScheduleBuilder-GitHub config --local schedulebuilder.autoupdate true
+```
+
+Copy the old installation's `Schedules` folder into `ScheduleBuilder-GitHub`, then launch from `Launch Schedule Builder.vbs` in that new folder. The launcher checks GitHub for updates before starting. It applies fast-forward updates on `master` for a clean checkout and opens the installed version if GitHub is unreachable. Use `Launch Schedule Builder.bat` to see update messages.
+
+When you push changes to `master` from your main computer, the other computer gets them the next time you launch the app. If a release changes Python dependencies, rerun the installation command above from the new folder.
+
 ## Building a schedule
 
 ### Windows desktop app
@@ -41,7 +54,7 @@ py -3.12 -m schedule_builder.gui
 The app provides four screens:
 
 1. **Setup:** select the previous workbook, schedule dates, output location, and target-hour settings.
-2. **Doctors:** add/edit doctors, choose Default/Prescribed/Fixed mode, select vacation ranges on a calendar, enter protected shifts, and manage doctor-specific rules.
+2. **Doctors:** add, edit, and reorder doctors; choose Default/Prescribed/Fixed mode; select vacation ranges on a calendar; enter protected shifts; and manage doctor-specific rules. The sidebar shows O/N eligibility and each doctor's effective weekend-shift maximum, with inherited limits marked `default`. This order is preserved in the generated workbook.
 3. **Advanced settings:** edit default rest rules, weekend penalties, and solver settings.
 4. **Generate:** validate inputs and run the optimizer without freezing the interface. A live elapsed-time counter remains visible during generation, and **Stop** cancels the active solver run without writing a new workbook.
 
@@ -60,7 +73,9 @@ py -3.12 -m schedule_builder build `
   --output "Sep21_Oct18_Schedule.xlsx"
 ```
 
-The history workbook must end on the day immediately before the new schedule starts. Date headers are checked, and every visible column is imported. The reader accepts either combined headers (`Mon` and `Aug 24` in one cell) or the final two-row layout with weekdays above month/day values. `OPEN` rows in the history are recorded as uncovered history but are not treated as doctors.
+The importer scans every worksheet and selects the tab whose final date is the day immediately before the new schedule starts. If no tab matches, it uses the chronologically latest dated tab and displays a warning in the GUI, command line, and generated workbook. Date headers are checked, and every visible date column is imported. The reader accepts either combined headers (`Mon` and `Aug 24` in one cell) or the two-row layout with weekdays above month/day values.
+
+Only the four optimizer shifts (`8-6`, `8-8`, `2-12`, and `O/N`) are imported. Notes and unrelated assignments such as ICU, cardio, on-call initials, and later-day/evening coverage are ignored. The first `OPEN` row is imported as uncovered history and marks the end of the relevant ER DVM schedule section; all rows below it are disregarded.
 
 ## Vacation and time off
 
@@ -193,6 +208,8 @@ The model uses three phases:
 The 12-hour shifts prefer two-day blocks. O/N grouping is handled first and remains strict: singleton nights are heavily discouraged and three-night blocks receive a small final tie-break penalty. For 8-8 shifts, `quality_weights.shift_88_singleton` (default `250`) discourages isolated shifts and `quality_weights.shift_88_triple` (default `25`) lightly discourages three-day blocks. These are preferences rather than hard limits, and they include an 8-8 block that begins in the imported history. The grouping preference does not apply to 8-6 or 2-12 shifts.
 
 The default rolling limit is four shifts in any seven consecutive days. Work-streak and rolling-window limits include the end of the imported history period. An O/N shift is also forbidden on the day immediately before an explicit vacation or unavailable date because that shift continues into the following morning.
+
+After a block of 2-12 shifts, the doctor receives two full days without any shift. The sole exception is an O/N shift beginning on the immediately following day; an O/N beginning on the second recovery day is not allowed. This recovery rule also crosses from imported history into the new schedule.
 
 Because earlier decisions are frozen, hour balancing cannot undo a better overnight plan or move an OPEN shift into a less desirable category.
 

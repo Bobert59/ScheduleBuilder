@@ -306,6 +306,78 @@ class OptimizerTests(unittest.TestCase):
         ).solve()
         self.assertNotEqual(result.assignments["Vacation Doctor"].get(start), "O/N")
 
+    def test_delayed_overnight_does_not_bypass_212_recovery(self) -> None:
+        start = date(2026, 10, 5)  # Monday
+        doctor = DoctorConfig(
+            name="Recovery Doctor",
+            overnight_capable=True,
+            rules=(
+                RuleSpec("allowed_weekdays", {"weekdays": [0, 2]}),
+                RuleSpec("allowed_shifts", {"shifts": ["2-12", "O/N"]}),
+                RuleSpec(
+                    "forbidden_shift_weekdays",
+                    {"shifts": ["O/N"], "weekdays": [0]},
+                ),
+                RuleSpec(
+                    "forbidden_shift_weekdays",
+                    {"shifts": ["2-12"], "weekdays": [2]},
+                ),
+            ),
+        )
+        result = ScheduleOptimizer(
+            fast_config(start, start + timedelta(days=2), (doctor,)),
+            empty_history(start - timedelta(days=1)),
+        ).solve()
+        self.assertEqual(result.assignments[doctor.name][start + timedelta(days=2)], "O/N")
+        self.assertNotEqual(result.assignments[doctor.name].get(start), "2-12")
+
+    def test_overnight_immediately_after_212_is_allowed(self) -> None:
+        start = date(2026, 10, 5)  # Monday
+        doctor = DoctorConfig(
+            name="Immediate Overnight Doctor",
+            overnight_capable=True,
+            rules=(
+                RuleSpec("allowed_shifts", {"shifts": ["2-12", "O/N"]}),
+                RuleSpec(
+                    "forbidden_shift_weekdays",
+                    {"shifts": ["O/N"], "weekdays": [0]},
+                ),
+                RuleSpec(
+                    "forbidden_shift_weekdays",
+                    {"shifts": ["2-12"], "weekdays": [1]},
+                ),
+            ),
+        )
+        result = ScheduleOptimizer(
+            fast_config(start, start + timedelta(days=1), (doctor,)),
+            empty_history(start - timedelta(days=1)),
+        ).solve()
+        self.assertEqual(result.assignments[doctor.name][start], "2-12")
+        self.assertEqual(result.assignments[doctor.name][start + timedelta(days=1)], "O/N")
+
+    def test_212_recovery_spans_history_boundary(self) -> None:
+        start = date(2026, 10, 5)  # Monday
+        doctor = DoctorConfig(
+            name="History Recovery Doctor",
+            overnight_capable=True,
+            rules=(
+                RuleSpec("allowed_weekdays", {"weekdays": [1]}),
+                RuleSpec("allowed_shifts", {"shifts": ["O/N"]}),
+            ),
+        )
+        history = empty_history(start - timedelta(days=1))
+        history = HistorySchedule(
+            source=history.source,
+            dates=history.dates,
+            assignments={doctor.name: {history.dates[-1]: "2-12"}},
+            open_shifts={},
+        )
+        result = ScheduleOptimizer(
+            fast_config(start, start + timedelta(days=1), (doctor,)),
+            history,
+        ).solve()
+        self.assertNotIn(start + timedelta(days=1), result.assignments[doctor.name])
+
     def test_max_consecutive_days_spans_history_boundary(self) -> None:
         start = date(2026, 9, 21)
         doctor = DoctorConfig(name="Boundary Doctor")

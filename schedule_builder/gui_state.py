@@ -131,3 +131,19 @@ def format_elapsed(seconds: float) -> str:
     hours, remainder = divmod(total_seconds, 3600)
     minutes, seconds = divmod(remainder, 60)
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
+def move_list_item(items: list[Any], index: int, offset: int) -> int:
+    """Move one item by a relative offset and return its resulting index."""
+    if not 0 <= index < len(items):
+        return index
+    target = max(0, min(len(items) - 1, index + offset))
+    if target != index:
+        items[index], items[target] = items[target], items[index]
+    return target
+
+
+def effective_weekend_limit(doctor: dict[str, Any], default: int) -> tuple[int, bool]:
+    """Return the effective weekend cap and whether it is inherited."""
+    personal = doctor.get("max_weekend_shifts")
+    return (int(default), True) if personal is None else (int(personal), False)

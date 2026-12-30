@@ -3,7 +3,9 @@ from __future__ import annotations
 import unittest
 
 from schedule_builder.gui_state import (
+    effective_weekend_limit,
     format_elapsed,
+    move_list_item,
     new_config,
     normalize_config,
     rule_label,
@@ -12,6 +14,15 @@ from schedule_builder.gui_state import (
 
 
 class GuiStateTests(unittest.TestCase):
+    def test_doctor_order_and_effective_weekend_helpers(self) -> None:
+        doctors = [{"name": "A"}, {"name": "B"}, {"name": "C"}]
+        new_index = move_list_item(doctors, 1, -1)
+        self.assertEqual(new_index, 0)
+        self.assertEqual([doctor["name"] for doctor in doctors], ["B", "A", "C"])
+        self.assertEqual(effective_weekend_limit(doctors[0], 4), (4, True))
+        doctors[0]["max_weekend_shifts"] = 2
+        self.assertEqual(effective_weekend_limit(doctors[0], 4), (2, False))
+
     def test_elapsed_time_is_formatted_for_long_runs(self) -> None:
         self.assertEqual(format_elapsed(0), "00:00:00")
         self.assertEqual(format_elapsed(3661.9), "01:01:01")

@@ -183,6 +183,8 @@ def write_schedule_workbook(
     details.append(["Gray header", "Schedule date"])
     details.append([])
     details.append(["OPEN priority (first used)", "Weekday 8-6, weekday 8-8, weekday 2-12, weekend 8-6, weekend 8-8, weekend 2-12, O/N"])
+    for warning in history.warnings:
+        details.append(["History warning", warning])
     _style_table(details, header_row=7)
     details.column_dimensions["A"].width = 28
     details.column_dimensions["B"].width = 95

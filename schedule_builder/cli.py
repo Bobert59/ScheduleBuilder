@@ -35,11 +35,15 @@ def main(argv: list[str] | None = None) -> int:
                 f"Valid: {len(config.doctors)} doctors, {len(config.dates)} schedule days, "
                 f"{len(history.dates)} history days ({history.dates[0]} to {history.dates[-1]})."
             )
+            for warning in history.warnings:
+                print(f"Warning: {warning}")
         else:
             outcome = service.build(args.history, args.config, args.output)
             open_count = sum(len(shifts) for shifts in outcome.result.open_shifts.values())
             print(f"Schedule written to {outcome.output_path}")
             print(f"Automatic OPEN shifts: {open_count}")
+            for warning in outcome.history.warnings:
+                print(f"Warning: {warning}")
             for report in outcome.result.phase_reports:
                 print(
                     f"  {report.name}: {report.status}, objective={report.objective:g}, "
@@ -53,4 +57,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

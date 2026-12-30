@@ -15,7 +15,9 @@ from typing import Any
 
 from .errors import ScheduleBuilderError, ScheduleCancelledError
 from .gui_state import (
+    effective_weekend_limit,
     format_elapsed,
+    move_list_item,
     new_config,
     new_doctor,
     normalize_config,
@@ -189,13 +191,20 @@ class ScheduleBuilderApp(ttk.Frame):
         pane.add(right, weight=3)
 
         ttk.Label(left, text="Doctors", style="Heading.TLabel").pack(anchor="w", pady=(0, 8))
-        self.doctor_tree = ttk.Treeview(left, columns=("mode", "on"), show="tree headings", selectmode="browse")
+        self.doctor_tree = ttk.Treeview(
+            left,
+            columns=("mode", "on", "weekends"),
+            show="tree headings",
+            selectmode="browse",
+        )
         self.doctor_tree.heading("#0", text="Name")
         self.doctor_tree.heading("mode", text="Mode")
         self.doctor_tree.heading("on", text="O/N")
-        self.doctor_tree.column("#0", width=150)
-        self.doctor_tree.column("mode", width=85, anchor="center")
-        self.doctor_tree.column("on", width=45, anchor="center")
+        self.doctor_tree.heading("weekends", text="# Weekend")
+        self.doctor_tree.column("#0", width=135)
+        self.doctor_tree.column("mode", width=75, anchor="center")
+        self.doctor_tree.column("on", width=42, anchor="center")
+        self.doctor_tree.column("weekends", width=80, anchor="center")
         self.doctor_tree.pack(fill="both", expand=True)
         self.doctor_tree.bind("<<TreeviewSelect>>", self._doctor_selected)
         doctor_buttons = ttk.Frame(left)
@@ -203,6 +212,22 @@ class ScheduleBuilderApp(ttk.Frame):
         ttk.Button(doctor_buttons, text="Add", command=self._add_doctor).pack(side="left")
         ttk.Button(doctor_buttons, text="Duplicate", command=self._duplicate_doctor).pack(side="left", padx=4)
         ttk.Button(doctor_buttons, text="Delete", command=self._delete_doctor).pack(side="left")
+        order_buttons = ttk.Frame(left)
+        order_buttons.pack(fill="x", pady=(5, 0))
+        self.move_up_button = ttk.Button(
+            order_buttons,
+            text="Move up",
+            command=lambda: self._move_doctor(-1),
+            state="disabled",
+        )
+        self.move_up_button.pack(side="left", fill="x", expand=True)
+        self.move_down_button = ttk.Button(
+            order_buttons,
+            text="Move down",
+            command=lambda: self._move_doctor(1),
+            state="disabled",
+        )
+        self.move_down_button.pack(side="left", fill="x", expand=True, padx=(5, 0))
 
         editor = right.content
         editor.columnconfigure(1, weight=1)
@@ -522,19 +547,47 @@ class ScheduleBuilderApp(ttk.Frame):
         self._loading_doctor = True
         for item in self.doctor_tree.get_children():
             self.doctor_tree.delete(item)
+        default_weekends = self._current_default_weekend_limit()
         for index, doctor in enumerate(self.config.get("doctors", [])):
+            weekend_limit, inherited = effective_weekend_limit(doctor, default_weekends)
             self.doctor_tree.insert(
                 "",
                 "end",
                 iid=str(index),
                 text=doctor.get("name", "Unnamed"),
-                values=(doctor.get("mode", "default").title(), "Yes" if doctor.get("overnight_capable") else "No"),
+                values=(
+                    doctor.get("mode", "default").title(),
+                    "Yes" if doctor.get("overnight_capable") else "No",
+                    f"{weekend_limit} default" if inherited else str(weekend_limit),
+                ),
             )
         self._loading_doctor = False
         if select is not None and 0 <= select < len(self.config.get("doctors", [])):
             self.doctor_tree.selection_set(str(select))
             self.doctor_tree.focus(str(select))
             self._load_doctor(select)
+        else:
+            self._update_move_buttons()
+
+    def _current_default_weekend_limit(self) -> int:
+        configured = self.config.get("default_rules", {}).get("max_weekend_shifts", 4)
+        variable = self.advanced_vars.get(("default_rules", "max_weekend_shifts"))
+        if variable is None:
+            return int(configured)
+        try:
+            return int(variable.get())
+        except (TypeError, ValueError, tk.TclError):
+            return int(configured)
+
+    def _update_move_buttons(self) -> None:
+        index = self.current_doctor_index
+        count = len(self.config.get("doctors", []))
+        self.move_up_button.configure(
+            state="normal" if index is not None and index > 0 else "disabled"
+        )
+        self.move_down_button.configure(
+            state="normal" if index is not None and index < count - 1 else "disabled"
+        )
 
     def _doctor_selected(self, _event=None) -> None:
         if self._loading_doctor:
@@ -567,6 +620,7 @@ class ScheduleBuilderApp(ttk.Frame):
         self._refresh_time_off_tree()
         self._refresh_assignment_tree()
         self._refresh_rule_tree()
+        self._update_move_buttons()
 
     def _save_current_doctor(self) -> None:
         index = self.current_doctor_index
@@ -599,6 +653,19 @@ class ScheduleBuilderApp(ttk.Frame):
             self._refresh_doctor_tree(select=index)
         except ValueError as exc:
             messagebox.showerror("Invalid doctor value", str(exc), parent=self.root)
+
+    def _move_doctor(self, offset: int) -> None:
+        index = self.current_doctor_index
+        if index is None:
+            return
+        try:
+            self._save_current_doctor()
+        except ValueError as exc:
+            messagebox.showerror("Invalid doctor value", str(exc), parent=self.root)
+            return
+        new_index = move_list_item(self.config["doctors"], index, offset)
+        self.current_doctor_index = None
+        self._refresh_doctor_tree(select=new_index)
 
     def _add_doctor(self) -> None:
         self._save_current_doctor()
@@ -795,6 +862,10 @@ class ScheduleBuilderApp(ttk.Frame):
                     f"Valid: {len(loaded.doctors)} doctors, {len(loaded.dates)} schedule days, "
                     f"{len(imported.dates)} history days ({imported.dates[0]} to {imported.dates[-1]})."
                 )
+                if imported.warnings:
+                    result += "\n\n" + "\n".join(
+                        f"Warning: {warning}" for warning in imported.warnings
+                    )
             else:
                 result = self.service.build(
                     history,
@@ -848,6 +919,8 @@ class ScheduleBuilderApp(ttk.Frame):
             open_count = sum(len(shifts) for shifts in outcome.result.open_shifts.values())
             self._log(f"Schedule written to: {outcome.output_path}\n")
             self._log(f"Automatic OPEN shifts: {open_count}\n")
+            for warning in outcome.history.warnings:
+                self._log(f"Warning: {warning}\n")
             for report in outcome.result.phase_reports:
                 self._log(
                     f"  {report.name}: {report.status}, objective={report.objective:g}, "
